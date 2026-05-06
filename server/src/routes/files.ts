@@ -2,6 +2,7 @@ import { Router } from "express";
 import fs from "node:fs";
 import path from "node:path";
 import Busboy from "busboy";
+import archiver from "archiver";
 import {
   listDirectory,
   getFileInfo,
@@ -11,7 +12,11 @@ import {
   deleteFile,
   searchFiles,
 } from "../services/fileService.js";
-import { resolveSafePath, PathSecurityError } from "../utils/pathSecurity.js";
+import {
+  resolveSafePath,
+  resolveSafePathExists,
+  PathSecurityError,
+} from "../utils/pathSecurity.js";
 
 export const filesRouter = Router();
 
@@ -105,6 +110,66 @@ filesRouter.get("/download", (req, res) => {
         res.status(500).json({ error: "Error reading file" });
       }
     });
+  } catch (err) {
+    handleError(err, res);
+  }
+});
+
+/**
+ * GET /files/download-zip?path=/folder1&path=/file.txt
+ * Stream a zip archive of the requested files/folders.
+ */
+filesRouter.get("/download-zip", (req, res) => {
+  try {
+    const raw = req.query.path;
+    const requested: string[] = Array.isArray(raw)
+      ? (raw as string[])
+      : raw
+        ? [raw as string]
+        : [];
+
+    if (requested.length === 0) {
+      res.status(400).json({ error: "path query parameter required" });
+      return;
+    }
+
+    const items = requested.map((p) => ({
+      relPath: p,
+      name: path.basename(p) || "root",
+      full: resolveSafePathExists(p),
+    }));
+
+    const zipName =
+      items.length === 1 ? `${items[0].name}.zip` : "download.zip";
+
+    res.setHeader("Content-Type", "application/zip");
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="${encodeURIComponent(zipName)}"`
+    );
+
+    const archive = archiver("zip", { zlib: { level: 6 } });
+
+    archive.on("error", (err) => {
+      if (!res.headersSent) {
+        res.status(500).json({ error: err.message });
+      } else {
+        res.destroy(err);
+      }
+    });
+
+    archive.pipe(res);
+
+    for (const item of items) {
+      const stat = fs.statSync(item.full);
+      if (stat.isDirectory()) {
+        archive.directory(item.full, item.name);
+      } else {
+        archive.file(item.full, { name: item.name });
+      }
+    }
+
+    archive.finalize();
   } catch (err) {
     handleError(err, res);
   }

@@ -18,6 +18,7 @@ interface ToolbarProps {
   onNewFolder: () => void;
   onDelete: () => void;
   onMove: () => void;
+  onDownload: () => void;
   onUploadComplete: () => void;
   onSearch: () => void;
 }
@@ -36,6 +37,7 @@ export function Toolbar({
   onNewFolder,
   onDelete,
   onMove,
+  onDownload,
   onUploadComplete,
   onSearch,
 }: ToolbarProps) {
@@ -53,55 +55,72 @@ export function Toolbar({
   }, []);
 
   /**
-   * Get an upload token and list of backend URLs for direct upload.
-   * This bypasses the Next.js proxy so large files stream directly to the backend.
+   * Resolve upload strategy once: try direct backend, remember the result.
+   * Returns a directUrl if reachable, or null to use the proxy fallback.
    */
-  async function getUploadCredentials(): Promise<{
-    urls: string[];
-    uploadToken: string;
+  async function resolveUploadStrategy(): Promise<{
+    directUrl: string | null;
+    uploadToken: string | null;
   }> {
-    const res = await authFetch(`/api/files/${serverId}/upload-token`, {
-      method: "POST",
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({ error: "Failed to get upload token" }));
-      throw new Error(err.error);
+    try {
+      const tokenRes = await authFetch(`/api/files/${serverId}/upload-token`, {
+        method: "POST",
+      });
+      if (!tokenRes.ok) return { directUrl: null, uploadToken: null };
+
+      const { urls, uploadToken } = await tokenRes.json();
+
+      // Probe each URL to find one that's reachable from this browser
+      for (const baseUrl of urls) {
+        try {
+          const res = await fetch(`${baseUrl}/health`, {
+            method: "HEAD",
+            signal: AbortSignal.timeout(3000),
+          });
+          if (res.ok) return { directUrl: baseUrl, uploadToken };
+        } catch {
+          // Try next
+        }
+      }
+    } catch {
+      // Fall through to proxy
     }
-    return res.json();
+    return { directUrl: null, uploadToken: null };
   }
 
-  /**
-   * Upload a single file directly to the Express backend, trying each URL in order.
-   */
-  async function directUpload(
-    urls: string[],
-    uploadToken: string,
+  async function uploadFile(
     file: File,
-    destPath: string
+    destPath: string,
+    directUrl: string | null,
+    uploadToken: string | null
   ): Promise<void> {
     const formData = new FormData();
     formData.append("file", file);
+    const encodedDest = encodeURIComponent(destPath);
 
-    const backendPath = `/files/upload?destPath=${encodeURIComponent(destPath)}`;
-    let lastError: Error | null = null;
-
-    for (const baseUrl of urls) {
-      try {
-        const res = await fetch(`${baseUrl}${backendPath}`, {
+    if (directUrl && uploadToken) {
+      const res = await fetch(
+        `${directUrl}/files/upload?destPath=${encodedDest}`,
+        {
           method: "POST",
           headers: { "X-Upload-Token": uploadToken },
           body: formData,
-        });
-        if (!res.ok) {
-          const err = await res.json().catch(() => ({ error: "Upload failed" }));
-          throw new Error(err.error);
         }
-        return;
-      } catch (e) {
-        lastError = e instanceof Error ? e : new Error("Upload failed");
-      }
+      );
+      if (res.ok) return;
+      const err = await res.json().catch(() => ({ error: "Upload failed" }));
+      throw new Error(err.error);
     }
-    throw lastError ?? new Error("All backend URLs unreachable");
+
+    // Proxy fallback
+    const res = await authFetch(
+      `/api/files/${serverId}/upload?destPath=${encodedDest}`,
+      { method: "POST", body: formData }
+    );
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ error: "Upload failed" }));
+      throw new Error(err.error);
+    }
   }
 
   async function handleUpload(e: React.ChangeEvent<HTMLInputElement>) {
@@ -112,12 +131,13 @@ export function Toolbar({
     setUploading(true);
 
     try {
-      const { urls, uploadToken } = await getUploadCredentials();
+      setUploadProgress("Connecting...");
+      const { directUrl, uploadToken } = await resolveUploadStrategy();
 
       for (let i = 0; i < fileList.length; i++) {
         const file = fileList[i];
         setUploadProgress(`${i + 1}/${fileList.length} — ${file.name}`);
-        await directUpload(urls, uploadToken, file, currentPath);
+        await uploadFile(file, currentPath, directUrl, uploadToken);
       }
     } catch (err) {
       alert(`Upload failed: ${err instanceof Error ? err.message : "Unknown error"}`);
@@ -137,7 +157,8 @@ export function Toolbar({
     setUploading(true);
 
     try {
-      const { urls, uploadToken } = await getUploadCredentials();
+      setUploadProgress("Connecting...");
+      const { directUrl, uploadToken } = await resolveUploadStrategy();
 
       for (let i = 0; i < fileList.length; i++) {
         const file = fileList[i];
@@ -147,7 +168,7 @@ export function Toolbar({
         const relativeDir = relativePath.substring(0, relativePath.lastIndexOf("/"));
         const destPath = currentPath.replace(/\/+$/, "") + "/" + relativeDir;
 
-        await directUpload(urls, uploadToken, file, destPath);
+        await uploadFile(file, destPath, directUrl, uploadToken);
       }
     } catch (err) {
       alert(`Upload failed: ${err instanceof Error ? err.message : "Unknown error"}`);
@@ -296,6 +317,16 @@ export function Toolbar({
               <span className="text-xs text-gray-400">
                 {selectedCount} selected
               </span>
+
+              <button
+                onClick={onDownload}
+                className="flex items-center gap-1.5 px-3 py-1.5 text-xs bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-lg transition-colors"
+              >
+                <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" />
+                </svg>
+                Download
+              </button>
 
               <button
                 onClick={onMove}

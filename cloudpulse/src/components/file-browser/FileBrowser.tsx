@@ -132,6 +132,60 @@ export function FileBrowser({ serverId, currentPath }: FileBrowserProps) {
     }
   }
 
+  function triggerBrowserDownload(filePath: string, fileName: string) {
+    const token = localStorage.getItem("accessToken") || "";
+    const url = `/api/files/${serverId}/download?path=${encodeURIComponent(filePath)}&token=${encodeURIComponent(token)}`;
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  }
+
+  function triggerZipDownload(paths: string[], suggestedName: string) {
+    const token = localStorage.getItem("accessToken") || "";
+    const params = new URLSearchParams();
+    for (const p of paths) params.append("path", p);
+    if (token) params.append("token", token);
+    const url = `/api/files/${serverId}/download-zip?${params.toString()}`;
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = suggestedName;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  }
+
+  function handleDownload(file: FileInfo) {
+    if (file.isDirectory) {
+      triggerZipDownload([file.path], `${file.name}.zip`);
+    } else {
+      triggerBrowserDownload(file.path, file.name);
+    }
+  }
+
+  function handleDownloadSelected() {
+    const items = files.filter((f) => selectedFiles.has(f.path));
+    if (items.length === 0) return;
+
+    const hasFolder = items.some((i) => i.isDirectory);
+
+    // Files only: trigger individual browser downloads as before.
+    if (!hasFolder) {
+      for (const item of items) triggerBrowserDownload(item.path, item.name);
+      return;
+    }
+
+    // Mixed selection or folders: zip everything into a single archive.
+    const archiveName =
+      items.length === 1 ? `${items[0].name}.zip` : "download.zip";
+    triggerZipDownload(
+      items.map((i) => i.path),
+      archiveName
+    );
+  }
+
   async function handleDelete() {
     if (selectedFiles.size === 0) return;
 
@@ -197,6 +251,7 @@ export function FileBrowser({ serverId, currentPath }: FileBrowserProps) {
           onNewFolder={() => setShowCreateFolder(true)}
           onDelete={handleDelete}
           onMove={() => setShowMoveDialog(true)}
+          onDownload={handleDownloadSelected}
           onUploadComplete={handleRefresh}
           onSearch={() => setShowSearch(true)}
         />
@@ -242,6 +297,7 @@ export function FileBrowser({ serverId, currentPath }: FileBrowserProps) {
               onClick={() => handleFileClick(file)}
               onSelect={() => toggleSelection(file.path)}
               onRename={handleRename}
+              onDownload={handleDownload}
             />
           ))}
         </div>

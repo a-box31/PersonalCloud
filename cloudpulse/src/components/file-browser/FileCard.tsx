@@ -12,6 +12,7 @@ interface FileCardProps {
   onClick: () => void;
   onSelect?: () => void;
   onRename?: (file: FileInfo, newName: string) => void;
+  onDownload?: (file: FileInfo) => void;
 }
 
 function formatSize(bytes: number): string {
@@ -37,6 +38,7 @@ export function FileCard({
   onClick,
   onSelect,
   onRename,
+  onDownload,
 }: FileCardProps) {
   const [renaming, setRenaming] = useState(false);
   const [newName, setNewName] = useState(file.name);
@@ -157,6 +159,28 @@ export function FileCard({
           {formatDate(file.modifiedAt)}
         </p>
       </div>
+      {!selectionMode && onDownload && (
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={(e) => {
+            e.stopPropagation();
+            onDownload(file);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.stopPropagation();
+              onDownload(file);
+            }
+          }}
+          className="shrink-0 p-1.5 rounded-md text-gray-500 hover:text-gray-200 hover:bg-gray-700 opacity-0 group-hover:opacity-100 transition-all"
+          title="Download"
+        >
+          <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+            <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" />
+          </svg>
+        </div>
+      )}
     </button>
   );
 }
